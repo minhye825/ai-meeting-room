@@ -141,14 +141,33 @@ function exportChat(){
   a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'}));
   a.download='ai-meeting-room.txt'; a.click(); URL.revokeObjectURL(a.href);
 }
-let recog=null, voiceWanted=false, voiceBase='', voiceFinal='', voiceSessionDone=false;
+let recog=null, voiceWanted=false, voiceBase='', voiceFinal='', voiceInterim='', voiceSessionDone=false, voiceGen=0;
+function resetVoiceUI(){micEl.classList.remove('rec'); micEl.textContent='🎤 음성'}
+function commitVoiceInterim(){
+  // 확정 결과 없이 세션이 끝나면 중간 인식문이 사라져 말이 짧게 끊긴다.
+  // 마지막 중간 결과를 한 번만 확정해 이어 붙인다.
+  if(!voiceSessionDone&&voiceInterim){
+    voiceSessionDone=true;
+    voiceFinal+=(voiceFinal?' ':'')+voiceInterim;
+  }
+  voiceInterim='';
+  textEl.value=voiceBase+voiceFinal;
+}
 function voice(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR){alert('이 브라우저는 음성 입력을 지원하지 않아요. 크롬이나 엣지에서 열어주세요.');return}
-  if(voiceWanted){voiceWanted=false; if(recog)recog.stop(); return}
+  if(voiceWanted){
+    // 종료를 눌렀으면 인식 종료 이벤트를 기다리지 않고 즉시 멈춘다.
+    // 재시작 대기 중(recog가 비어 있음)이어도 버튼이 바로 풀려야 한다.
+    voiceWanted=false; voiceGen++;
+    commitVoiceInterim();
+    if(recog){try{recog.stop()}catch(e){} recog=null}
+    resetVoiceUI(); textEl.focus();
+    return;
+  }
   voiceWanted=true;
   voiceBase=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';
-  voiceFinal='';
+  voiceFinal=''; voiceInterim='';
   micEl.classList.add('rec'); micEl.textContent='● 듣는 중… 눌러서 종료';
   startVoice(SR);
 }
@@ -156,37 +175,42 @@ function startVoice(SR){
   // continuous 모드는 일부 안드로이드 크롬에서 누적된 중간 결과를
   // 여러 결과로 반복 전달해 같은 말이 계속 붙는다. 한 번에 한 문장만
   // 듣고(continuous=false) 끝나면 자동 재시작하는 방식으로 이어 듣는다.
-  voiceSessionDone=false;
+  const gen=++voiceGen;
+  voiceSessionDone=false; voiceInterim='';
   recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=false;
   recog.onresult=e=>{
-    if(!voiceWanted)return;
+    if(gen!==voiceGen)return;
     // 결과 목록 전체를 이어 붙이지 않고 마지막 결과만 쓴다.
     // 마지막 결과가 그 세션의 누적 인식문이기 때문이다.
     const r=e.results[e.results.length-1];
     if(!r)return;
     const t=r[0].transcript.trim();
     if(r.isFinal){
-      if(!voiceSessionDone&&t){
-        voiceSessionDone=true;
-        voiceFinal+=(voiceFinal?' ':'')+t;
-      }
-      textEl.value=voiceBase+voiceFinal;
+      voiceInterim=t;
+      commitVoiceInterim();
     }else{
+      voiceInterim=t;
       textEl.value=voiceBase+voiceFinal+(t?(voiceFinal?' ':'')+t:'');
     }
   };
   recog.onerror=e=>{
+    if(gen!==voiceGen)return;
     if(e.error=='not-allowed'||e.error=='audio-capture'){
-      voiceWanted=false;
+      voiceWanted=false; voiceGen++; commitVoiceInterim(); resetVoiceUI();
       alert(e.error=='not-allowed'?'마이크 권한을 허용해 주세요.':'마이크를 사용할 수 없어요.');
     }
   };
   recog.onend=()=>{
+    if(gen!==voiceGen)return;
     recog=null;
-    if(voiceWanted){setTimeout(()=>{if(voiceWanted)startVoice(SR)},300); return}
-    micEl.classList.remove('rec'); micEl.textContent='🎤 음성'; textEl.focus();
+    commitVoiceInterim();
+    // 재시작 틈이 길면 그 사이 말이 잘리므로 짧게 이어 듣는다.
+    if(voiceWanted){setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},80); return}
+    resetVoiceUI(); textEl.focus();
   };
-  try{recog.start()}catch(e){}
+  try{recog.start()}catch(e){
+    if(voiceWanted&&gen===voiceGen)setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},300);
+  }
 }
 async function load(){
   if(!codeEl.value){load._sig='';logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
