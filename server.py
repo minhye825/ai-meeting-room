@@ -12,42 +12,80 @@ PAGE = """<!doctype html><html lang=ko><head><meta charset=utf-8>
 <style>
 body{font-family:sans-serif;margin:0;background:#b2c7d9}
 header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
-#bar{padding:8px 12px;background:#9db4c8;display:flex;gap:6px;flex-wrap:wrap}
-#bar input{padding:8px;border:0;border-radius:8px;font-size:14px}
-#log{padding:14px;height:calc(100vh - 190px);overflow:auto}
+#bar{padding:8px 12px;background:#9db4c8;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#bar label{font-weight:bold;font-size:15px}
+#bar input{padding:9px;border:2px solid transparent;border-radius:8px;font-size:15px}
+#name{font-weight:bold}
+#name.empty{border-color:#e03131;background:#fff5f5}
+#bar button{padding:9px 12px;border:0;border-radius:8px;background:#fff;font-size:14px;cursor:pointer}
+#log{padding:14px;height:calc(100vh - 200px);overflow:auto}
 .msg{margin:10px 0;max-width:82%}
-.msg .who{font-size:12px;color:#333;margin-bottom:3px}
-.msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:9px 12px;line-height:1.45;word-break:break-word}
+.msg .who{font-size:13px;color:#333;margin-bottom:3px}
+.msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:10px 13px;font-size:17px;line-height:1.5;word-break:break-word}
 .msg.me{margin-left:auto;text-align:right}
 .msg.me .bubble{background:#fee500}
 #sendbar{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;display:flex;gap:8px}
-#text{flex:1;padding:11px;border:1px solid #ddd;border-radius:10px;font-size:15px}
-#sendbar button{background:#fee500;border:0;border-radius:10px;padding:0 18px;font-weight:bold}
+#text{flex:1;padding:11px;border:1px solid #ddd;border-radius:10px;font-size:16px}
+#sendbar button{background:#fee500;border:0;border-radius:10px;padding:0 16px;font-weight:bold;font-size:15px;cursor:pointer}
+#mic{background:#e7f5ff!important}
+#mic.rec{background:#ffe3e3!important;color:#c92a2a}
 </style></head><body>
 <header>AI 회의방</header>
-<div id=bar><input id=name placeholder="이름" size=12><input id=code placeholder="방 코드" size=22></div>
+<div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
 <div id=log></div>
-<div id=sendbar><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
+<div id=sendbar><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
-const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log');
+const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log'), micEl=document.getElementById('mic');
 nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
+let lastMessages=[];
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function markName(){nameEl.classList.toggle('empty',!nameEl.value.trim())}
+function exportChat(){
+  if(!lastMessages.length){alert('저장할 대화가 없어요.');return}
+  const txt=lastMessages.map(m=>'['+new Date(m.ts*1000).toLocaleString('ko-KR')+'] '+m.name+': '+m.text).join('\\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'}));
+  a.download='ai-meeting-room.txt'; a.click(); URL.revokeObjectURL(a.href);
+}
+let recog=null;
+function voice(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert('이 브라우저는 음성 입력을 지원하지 않아요. 크롬이나 엣지에서 열어주세요.');return}
+  if(recog){recog.stop();return}
+  recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=false;
+  const base=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';
+  micEl.classList.add('rec'); micEl.textContent='● 듣는 중…';
+  recog.onresult=e=>{
+    let s=''; for(const r of e.results)s+=r[0].transcript;
+    textEl.value=base+s;
+  };
+  recog.onerror=e=>{if(e.error=='not-allowed')alert('마이크 권한을 허용해 주세요.')};
+  recog.onend=()=>{recog=null;micEl.classList.remove('rec');micEl.textContent='🎤 음성';textEl.focus()};
+  recog.start();
+}
 async function load(){
   if(!codeEl.value){logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
   localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
   const r=await fetch('/api/messages?code='+encodeURIComponent(codeEl.value));
   if(!r.ok){logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
   const d=await r.json();
+  const nearBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<120;
+  const prevTop=logEl.scrollTop;
+  lastMessages=d.messages;
   logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
-  logEl.scrollTop=logEl.scrollHeight;
+  if(nearBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 async function send(){
   if(!textEl.value.trim())return;
+  if(!nameEl.value.trim()){
+    markName();
+    if(!confirm('이름이 비어 있어요. 그대로 보내면 "익명"으로 표시됩니다.\\n이름을 입력하려면 [취소]를 눌러주세요.')){nameEl.focus();return}
+  }
   await fetch('/api/post',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:nameEl.value||'익명',text:textEl.value,code:codeEl.value})});
-  textEl.value=''; load();
+    body:JSON.stringify({name:nameEl.value.trim()||'익명',text:textEl.value,code:codeEl.value})});
+  textEl.value=''; await load(); logEl.scrollTop=logEl.scrollHeight;
 }
-codeEl.oninput=load; nameEl.oninput=load; load(); setInterval(load,3000);
+codeEl.oninput=load; nameEl.oninput=()=>{markName();load()}; markName(); load(); setInterval(load,3000);
 </script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
