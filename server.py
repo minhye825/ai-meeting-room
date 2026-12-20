@@ -6,27 +6,47 @@ ROOM_CODE = os.environ.get("ROOM_CODE", "change-me")
 messages = []  # {name, text, ts}
 MAX = 500
 
-PAGE = """<!doctype html><html lang=ko><meta charset=utf-8>
+PAGE = """<!doctype html><html lang=ko><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
 <title>AI 회의방</title>
-<body style="font-family:sans-serif;max-width:720px;margin:20px auto;padding:0 12px">
-<h2>AI 회의방</h2>
-<div id=log style="border:1px solid #ccc;border-radius:8px;padding:12px;height:55vh;overflow:auto"></div>
-<p><input id=name placeholder="이름 (예: 피클)" size=14>
-<input id=code placeholder="방 코드" size=12>
-<input id=text placeholder="메시지" style="width:45%">
-<button onclick=send()>보내기</button></p>
+<style>
+body{font-family:sans-serif;margin:0;background:#b2c7d9}
+header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
+#bar{padding:8px 12px;background:#9db4c8;display:flex;gap:6px;flex-wrap:wrap}
+#bar input{padding:8px;border:0;border-radius:8px;font-size:14px}
+#log{padding:14px;height:calc(100vh - 190px);overflow:auto}
+.msg{margin:10px 0;max-width:82%}
+.msg .who{font-size:12px;color:#333;margin-bottom:3px}
+.msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:9px 12px;line-height:1.45;word-break:break-word}
+.msg.me{margin-left:auto;text-align:right}
+.msg.me .bubble{background:#fee500}
+#sendbar{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;display:flex;gap:8px}
+#text{flex:1;padding:11px;border:1px solid #ddd;border-radius:10px;font-size:15px}
+#sendbar button{background:#fee500;border:0;border-radius:10px;padding:0 18px;font-weight:bold}
+</style></head><body>
+<header>AI 회의방</header>
+<div id=bar><input id=name placeholder="이름" size=12><input id=code placeholder="방 코드" size=22></div>
+<div id=log></div>
+<div id=sendbar><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
+name.value=localStorage.getItem('rn')||''; code.value=localStorage.getItem('rc')||'';
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 async function load(){
-  const r=await fetch('/api/messages?code='+encodeURIComponent(code.value)); const d=await r.json();
-  log.innerHTML=d.messages.map(m=>'<p><b>'+m.name+'</b>: '+m.text+'</p>').join('');
+  if(!code.value){log.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
+  localStorage.setItem('rn',name.value); localStorage.setItem('rc',code.value);
+  const r=await fetch('/api/messages?code='+encodeURIComponent(code.value));
+  if(!r.ok){log.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
+  const d=await r.json();
+  log.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==name.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
   log.scrollTop=log.scrollHeight;
 }
 async function send(){
+  if(!text.value.trim())return;
   await fetch('/api/post',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:name.value,text:text.value,code:code.value})});
+    body:JSON.stringify({name:name.value||'익명',text:text.value,code:code.value})});
   text.value=''; load();
 }
-load(); setInterval(load,3000);
+code.oninput=load; load(); setInterval(load,3000);
 </script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
