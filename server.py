@@ -29,15 +29,40 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 #sendbar button{background:#fee500;border:0;border-radius:10px;padding:0 16px;font-weight:bold;font-size:15px;cursor:pointer}
 #mic{background:#e7f5ff!important}
 #mic.rec{background:#ffe3e3!important;color:#c92a2a}
+#mentions{padding:6px 12px;background:#9db4c8;display:flex;gap:6px;align-items:center;font-size:13px}
+#mentions button{border:0;border-radius:14px;padding:5px 11px;background:#5b7a99;color:#fff;cursor:pointer;font-size:13px}
+.avatar{display:inline-flex;width:26px;height:26px;border-radius:8px;color:#fff;font-weight:bold;align-items:center;justify-content:center;font-size:13px;margin-right:5px;vertical-align:middle}
+.bubble img{max-width:100%;border-radius:10px;display:block;margin-top:6px}
+.bubble a.file{display:inline-block;margin-top:6px;background:#eef3f8;border-radius:8px;padding:7px 10px;color:#245;text-decoration:none;font-size:14px}
+#attach{background:#f1f3f5!important}
+#pending{font-size:13px;color:#333;align-self:center}
 </style></head><body>
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
+<div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@전체 ')">@전체</button></div>
 <div id=log></div>
-<div id=sendbar><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
+<div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
 const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log'), micEl=document.getElementById('mic');
 nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
-let lastMessages=[];
+let lastMessages=[], pendingFile=null;
+function mention(t){textEl.value=t+textEl.value;textEl.focus()}
+function pickFile(inp){
+  const f=inp.files[0]; if(!f)return;
+  if(f.size>3*1024*1024){alert('파일은 3MB 이하만 첨부할 수 있어요.');inp.value='';return}
+  const r=new FileReader();
+  r.onload=()=>{pendingFile={name:f.name,type:f.type,data:r.result};document.getElementById('pending').textContent='📎 '+f.name};
+  r.readAsDataURL(f); inp.value='';
+}
+function avatar(name){
+  let h=0; for(const c of name)h=(h*31+c.charCodeAt(0))%360;
+  return '<span class=avatar style="background:hsl('+h+',55%,45%)">'+esc(name.slice(0,1))+'</span>';
+}
+function fileHtml(m){
+  if(!m.file)return '';
+  if(m.file.type&&m.file.type.startsWith('image/'))return '<img src="'+m.file.data+'">';
+  return '<a class=file href="'+m.file.data+'" download="'+esc(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
+}
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function markName(){nameEl.classList.toggle('empty',!nameEl.value.trim())}
 function exportChat(){
@@ -76,20 +101,20 @@ async function load(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   lastMessages=d.messages;
-  logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
+  logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 async function send(){
-  if(!textEl.value.trim())return;
+  if(!textEl.value.trim()&&!pendingFile)return;
   if(!nameEl.value.trim()){
     markName();
     if(!confirm('이름이 비어 있어요. 그대로 보내면 "익명"으로 표시됩니다.\\n이름을 입력하려면 [취소]를 눌러주세요.')){nameEl.focus();return}
   }
   await fetch('/api/post',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:nameEl.value.trim()||'익명',text:textEl.value,code:codeEl.value})});
-  textEl.value=''; await load(); logEl.scrollTop=logEl.scrollHeight;
+    body:JSON.stringify({name:nameEl.value.trim()||'익명',text:textEl.value,file:pendingFile,code:codeEl.value})});
+  textEl.value=''; pendingFile=null; document.getElementById('pending').textContent=''; await load(); logEl.scrollTop=logEl.scrollHeight;
 }
-codeEl.oninput=load; nameEl.oninput=()=>{markName();load()}; markName(); load(); setInterval(load,3000);
+codeEl.oninput=load; nameEl.oninput=()=>{markName();load()}; markName(); load(); setInterval(load,1000);
 </script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
@@ -120,10 +145,15 @@ class H(BaseHTTPRequestHandler):
         if d.get("code") != ROOM_CODE:
             return self._send('{"error":"wrong code"}', status=403)
         name = str(d.get("name", "익명"))[:30]
-        text = str(d.get("text", ""))[:2000].strip()
-        if not text:
+        text = str(d.get("text", ""))[:4000].strip()
+        f = d.get("file")
+        if f is not None:
+            if not isinstance(f, dict) or not str(f.get("data", "")).startswith("data:") or len(str(f.get("data", ""))) > 4_500_000:
+                return self._send('{"error":"bad file"}', status=400)
+            f = {"name": str(f.get("name", "file"))[:100], "type": str(f.get("type", ""))[:100], "data": f["data"]}
+        if not text and not f:
             return self._send('{"error":"empty"}', status=400)
-        messages.append({"name": name, "text": text, "ts": int(time.time())})
+        messages.append({"name": name, "text": text, "file": f, "ts": int(time.time())})
         del messages[:-MAX]
         self._send('{"ok":true}')
     def log_message(self, *a): pass
