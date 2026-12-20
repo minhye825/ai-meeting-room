@@ -237,7 +237,10 @@ async function send(){
     if(!confirm('이름이 비어 있어요. 그대로 보내면 "익명"으로 표시됩니다.\\n이름을 입력하려면 [취소]를 눌러주세요.')){nameEl.focus();return}
   }
   sending=true;
-  voiceWanted=false; if(recog)recog.stop();
+  // 음성 입력 중에 바로 전송하면, 뒤늦게 오는 인식 종료/확정 이벤트가
+  // 이미 보낸 글을 입력창에 다시 채워 넣는다. 중간 인식문을 먼저 확정해
+  // 보낼 글에 포함시키고, 세대 토큰을 올려 옛 세션 이벤트를 모두 버린다.
+  if(voiceWanted||recog){voiceWanted=false; voiceGen++; commitVoiceInterim(); if(recog){try{recog.stop()}catch(e){} recog=null}}
   micEl.classList.remove('rec'); micEl.textContent='🎤 음성';
   const sentText=textEl.value, sentFile=pendingFile;
   textEl.value=''; pendingFile=null; document.getElementById('pending').textContent='';
