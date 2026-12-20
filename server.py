@@ -29,24 +29,25 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 <div id=log></div>
 <div id=sendbar><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
-name.value=localStorage.getItem('rn')||''; code.value=localStorage.getItem('rc')||'';
+const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log');
+nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 async function load(){
-  if(!code.value){log.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
-  localStorage.setItem('rn',name.value); localStorage.setItem('rc',code.value);
-  const r=await fetch('/api/messages?code='+encodeURIComponent(code.value));
-  if(!r.ok){log.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
+  if(!codeEl.value){logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
+  localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
+  const r=await fetch('/api/messages?code='+encodeURIComponent(codeEl.value));
+  if(!r.ok){logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
   const d=await r.json();
-  log.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==name.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
-  log.scrollTop=log.scrollHeight;
+  logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
+  logEl.scrollTop=logEl.scrollHeight;
 }
 async function send(){
-  if(!text.value.trim())return;
+  if(!textEl.value.trim())return;
   await fetch('/api/post',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:name.value||'익명',text:text.value,code:code.value})});
-  text.value=''; load();
+    body:JSON.stringify({name:nameEl.value||'익명',text:textEl.value,code:codeEl.value})});
+  textEl.value=''; load();
 }
-code.oninput=load; load(); setInterval(load,3000);
+codeEl.oninput=load; nameEl.oninput=load; load(); setInterval(load,3000);
 </script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
