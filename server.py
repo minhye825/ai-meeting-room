@@ -30,7 +30,10 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 #log{padding:14px 14px 110px;height:calc(100vh - 200px);overflow:auto;box-sizing:border-box}
 .msg{margin:10px 0;max-width:82%}
 .msg .who{font-size:13px;color:#333;margin-bottom:3px}
-.msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:10px 13px;font-size:17px;line-height:1.5;word-break:break-word}
+.msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:10px 13px;font-size:17px;line-height:1.5;word-break:break-word;white-space:pre-wrap;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:9px 16px;border-radius:18px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
+#toast.show{opacity:1}
+.copybtn{border:0;border-radius:10px;background:rgba(255,255,255,.75);color:#345;padding:2px 8px;font-size:12px;cursor:pointer;margin-left:6px;vertical-align:middle}
 .msg.me{margin-left:auto;text-align:right}
 .msg.me .bubble{background:#fee500}
 #sendbar{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;display:flex;gap:8px}
@@ -49,7 +52,7 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
 <div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@전체 ')">@전체</button></div>
-<div id=log></div>
+<div id=log></div><div id=toast></div>
 <div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
 const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log'), micEl=document.getElementById('mic');
@@ -73,6 +76,46 @@ function fileHtml(m){
   return '<a class=file href="'+m.file.data+'" download="'+esc(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
 }
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+let toastTimer=null;
+function showToast(t){
+  const el=document.getElementById('toast'); el.textContent=t; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),1600);
+}
+async function copyBubble(idx){
+  const m=lastMessages[idx]; if(!m||!m.text){showToast('복사할 글이 없어요');return}
+  try{
+    await navigator.clipboard.writeText(m.text);
+  }catch(e){
+    const ta=document.createElement('textarea');
+    ta.value=m.text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{document.execCommand('copy')}catch(e2){}
+    ta.remove();
+  }
+  if(navigator.vibrate)navigator.vibrate(30);
+  showToast('전체 복사됐어요');
+}
+// 말풍선을 꾸욱(길게) 누르면 그 발언 전체를 복사한다.
+let pressTimer=null, pressX=0, pressY=0, lastCopyAt=0;
+function cancelPress(){if(pressTimer){clearTimeout(pressTimer);pressTimer=null}}
+logEl.addEventListener('pointerdown',e=>{
+  const b=e.target.closest('.bubble'); if(!b)return;
+  if(e.target.closest('a'))return;  // 파일 다운로드 링크는 그대로 동작
+  pressX=e.clientX; pressY=e.clientY; cancelPress();
+  const idx=+b.dataset.idx;
+  pressTimer=setTimeout(()=>{pressTimer=null;lastCopyAt=Date.now();copyBubble(idx)},550);
+});
+logEl.addEventListener('pointermove',e=>{
+  if(pressTimer&&(Math.abs(e.clientX-pressX)>10||Math.abs(e.clientY-pressY)>10))cancelPress();
+});
+logEl.addEventListener('pointerup',cancelPress);
+logEl.addEventListener('pointercancel',cancelPress);
+logEl.addEventListener('contextmenu',e=>{
+  const b=e.target.closest('.bubble'); if(!b)return;
+  e.preventDefault(); cancelPress();
+  if(Date.now()-lastCopyAt<800)return;  // 길게 누르기와 겹쳐 두 번 복사 방지
+  lastCopyAt=Date.now(); copyBubble(+b.dataset.idx);
+});
 function markName(){nameEl.classList.toggle('empty',!nameEl.value.trim())}
 function exportChat(){
   if(!lastMessages.length){alert('저장할 대화가 없어요.');return}
@@ -141,7 +184,7 @@ async function load(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   lastMessages=d.messages;
-  logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
+  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(m.name)+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 let sending=false;
