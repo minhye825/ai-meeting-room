@@ -18,7 +18,7 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 #name{font-weight:bold}
 #name.empty{border-color:#e03131;background:#fff5f5}
 #bar button{padding:9px 12px;border:0;border-radius:8px;background:#fff;font-size:14px;cursor:pointer}
-#log{padding:14px;height:calc(100vh - 200px);overflow:auto}
+#log{padding:14px 14px 110px;height:calc(100vh - 200px);overflow:auto;box-sizing:border-box}
 .msg{margin:10px 0;max-width:82%}
 .msg .who{font-size:13px;color:#333;margin-bottom:3px}
 .msg .bubble{display:inline-block;background:#fff;border-radius:14px;padding:10px 13px;font-size:17px;line-height:1.5;word-break:break-word}
@@ -64,16 +64,20 @@ function voice(){
   recog.start();
 }
 async function load(){
-  if(!codeEl.value){logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
+  if(!codeEl.value){load._sig='';logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
   localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
   const r=await fetch('/api/messages?code='+encodeURIComponent(codeEl.value));
-  if(!r.ok){logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
+  if(!r.ok){load._sig='';logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
   const d=await r.json();
-  const nearBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<120;
+  const sig=nameEl.value+'\\n'+JSON.stringify(d.messages);
+  if(sig===load._sig)return;  // 변화 없으면 다시 그리지 않아 읽던 위치가 튀지 않음
+  load._sig=sig;
+  // 이미 맨 아래에 있을 때만 새 메시지를 따라 내려가고, 위에서 읽는 중이면 그 자리에 고정
+  const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   lastMessages=d.messages;
   logEl.innerHTML=d.messages.map(m=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+esc(m.name)+'</div><span class=bubble>'+esc(m.text)+'</span></div>').join('');
-  if(nearBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
+  if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 async function send(){
   if(!textEl.value.trim())return;
