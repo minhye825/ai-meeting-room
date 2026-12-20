@@ -25,8 +25,8 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 .msg.me{margin-left:auto;text-align:right}
 .msg.me .bubble{background:#fee500}
 #sendbar{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;display:flex;gap:8px}
-#text{flex:1;padding:11px;border:1px solid #ddd;border-radius:10px;font-size:16px}
-#sendbar button{background:#fee500;border:0;border-radius:10px;padding:0 16px;font-weight:bold;font-size:15px;cursor:pointer}
+#text{flex:1;min-width:0;padding:11px;border:1px solid #ddd;border-radius:10px;font-size:16px}
+#sendbar button{flex:none;background:#fee500;border:0;border-radius:10px;padding:0 14px;font-weight:bold;font-size:15px;cursor:pointer}
 #mic{background:#e7f5ff!important}
 #mic.rec{background:#ffe3e3!important;color:#c92a2a}
 #mentions{padding:6px 12px;background:#9db4c8;display:flex;gap:6px;align-items:center;font-size:13px}
