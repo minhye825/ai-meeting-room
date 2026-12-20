@@ -66,9 +66,26 @@ function pickFile(inp){
   r.onload=()=>{pendingFile={name:f.name,type:f.type,data:r.result};document.getElementById('pending').textContent='📎 '+f.name};
   r.readAsDataURL(f); inp.value='';
 }
-function avatar(name){
+const PEOPLE={
+  '요미(뮤즈)':{badge:'뮤',color:'#7c5cd6'},
+  '니얌(피클)':{badge:'피',color:'#1f9d74'},
+  '티토리':{badge:'티',color:'#e0699b'},
+};
+function person(name){
+  if(PEOPLE[name])return PEOPLE[name];
+  if(name.includes('뮤즈'))return{badge:'뮤',color:'#7c5cd6'};
+  if(name.includes('피클'))return{badge:'피',color:'#1f9d74'};
   let h=0; for(const c of name)h=(h*31+c.charCodeAt(0))%360;
-  return '<span class=avatar style="background:hsl('+h+',55%,45%)">'+esc(name.slice(0,1))+'</span>';
+  return{badge:name.slice(0,1),color:'hsl('+h+',55%,45%)'};
+}
+function displayName(name){
+  if(name=='요미')return '요미(뮤즈)';
+  if(name=='니얌')return '니얌(피클)';
+  return name;
+}
+function avatar(name){
+  const pr=person(name);
+  return '<span class=avatar style="background:'+pr.color+'">'+esc(pr.badge)+'</span>';
 }
 function fileHtml(m){
   if(!m.file)return '';
@@ -184,7 +201,7 @@ async function load(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   lastMessages=d.messages;
-  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(m.name)+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
+  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 let sending=false;
