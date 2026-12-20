@@ -1,10 +1,106 @@
-import json, os, time
+import json, os, time, threading
+import urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 ROOM_CODE = os.environ.get("ROOM_CODE", "change-me")
-messages = []  # {name, text, ts}
+messages = []  # {name, text, file, ts}
 MAX = 500
+
+_lock = threading.RLock()
+_gemini_busy = False
+_gemini_last_call = 0.0
+
+
+def _append(name, text, file=None):
+    with _lock:
+        messages.append({"name": name, "text": text, "file": file, "ts": int(time.time())})
+        del messages[:-MAX]
+
+
+def _gemini_reply():
+    """@제미나이 호출에 답한다.
+
+    키는 환경변수 GEMINI_API_KEY로만 읽고 로그·화면·응답에 찍지 않는다.
+    첨부 파일은 보내지 않고 최근 텍스트 발언만 전송한다.
+    """
+    global _gemini_busy
+    try:
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not key:
+            _append("제미나이", "서버 환경변수에 연결 키가 없어 아직 답할 수 없어요. 키를 등록한 뒤 다시 불러 주세요.")
+            return
+        with _lock:
+            recent = list(messages[-12:])
+        lines = []
+        for m in recent:
+            if m.get("text"):
+                lines.append(f"{m['name']}: {m['text'][:600]}")
+            elif m.get("file"):
+                lines.append(f"{m['name']}: [첨부 파일 — 전송하지 않음]")
+        prompt = (
+            "당신은 AI 회의방에 참여한 '제미나이'입니다. 역할은 조사·검수입니다: "
+            "블로그 키워드·소재 조사, 문안 검수·교정, 다른 AI와 다른 시각의 의견 제시.\n"
+            "무료 등급 호출 한도를 아끼기 위해 한국어로 반드시 2~3문장, 300자 이내로 짧게 답하세요. "
+            "실시간 검색을 한 것처럼 말하지 말고, "
+            "현재 사실·수치·규정은 확인이 필요하다고 표시하세요. "
+            "개인정보나 비밀정보를 묻거나 반복하지 마세요.\n\n"
+            "최근 회의방 텍스트 발언:\n" + "\n".join(lines) +
+            "\n\n위 맥락에서 마지막으로 당신을 호출한 요청에 답하세요."
+        )
+        payload = json.dumps({
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": 350, "temperature": 0.7},
+        }, ensure_ascii=False).encode()
+        configured = os.environ.get("GEMINI_MODEL", "").strip()
+        models = [configured] if configured else [
+            "gemini-2.5-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.0-flash",
+        ]
+        for i, model in enumerate(models):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            req = urllib.request.Request(
+                url, data=payload,
+                headers={"Content-Type": "application/json", "x-goog-api-key": key},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = json.loads(r.read().decode("utf-8", "replace"))
+            except urllib.error.HTTPError as e:
+                if e.code == 404 and i < len(models) - 1:
+                    continue  # 모델이 없으면 다음 후보로
+                _append("제미나이", f"호출에 실패했어요 (오류 {e.code}). 잠시 후 다시 불러 주세요.")
+                return
+            except Exception:
+                _append("제미나이", "호출 중 연결 문제가 생겼어요. 잠시 후 다시 불러 주세요.")
+                return
+            parts = []
+            for cand in data.get("candidates", []):
+                for part in cand.get("content", {}).get("parts", []):
+                    if part.get("text"):
+                        parts.append(part["text"])
+            text = "\n".join(parts).strip()
+            _append("제미나이", text[:700] if text else "답을 만들지 못했어요. 질문을 조금 바꿔 다시 불러 주세요.")
+            return
+    finally:
+        with _lock:
+            _gemini_busy = False
+
+
+def _maybe_call_gemini(name, text):
+    """줄 맨 앞에서 @제미나이로 부를 때만 응답한다(언급만으로는 끼어들지 않음)."""
+    global _gemini_busy, _gemini_last_call
+    if name.strip().startswith("제미나이"):
+        return
+    if not any(line.lstrip().startswith("@제미나이") for line in text.splitlines()):
+        return
+    now = time.time()
+    with _lock:
+        if _gemini_busy or now - _gemini_last_call < 10:
+            _append("제미나이", "지금 답을 준비 중이거나 방금 호출됐어요. 잠시 후 다시 불러 주세요.")
+            return
+        _gemini_busy = True
+        _gemini_last_call = now
+    threading.Thread(target=_gemini_reply, daemon=True).start()
 
 PAGE = """<!doctype html><html lang=ko><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
@@ -39,7 +135,7 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 </style></head><body>
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
-<div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@전체 ')">@전체</button></div>
+<div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@제미나이 ')">@제미나이</button><button onclick="mention('@전체 ')">@전체</button></div>
 <div id=log></div>
 <div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
@@ -153,8 +249,8 @@ class H(BaseHTTPRequestHandler):
             f = {"name": str(f.get("name", "file"))[:100], "type": str(f.get("type", ""))[:100], "data": f["data"]}
         if not text and not f:
             return self._send('{"error":"empty"}', status=400)
-        messages.append({"name": name, "text": text, "file": f, "ts": int(time.time())})
-        del messages[:-MAX]
+        _append(name, text, f)
+        _maybe_call_gemini(name, text)
         self._send('{"ok":true}')
     def log_message(self, *a): pass
 
