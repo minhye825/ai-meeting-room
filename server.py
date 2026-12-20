@@ -48,35 +48,50 @@ def _gemini_reply():
             "최근 회의방 텍스트 발언:\n" + "\n".join(lines) +
             "\n\n위 맥락에서 마지막으로 당신을 호출한 요청에 답하세요."
         )
-        payload = json.dumps({
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": 350, "temperature": 0.7},
-        }, ensure_ascii=False).encode()
         configured = os.environ.get("GEMINI_MODEL", "").strip()
         models = [configured] if configured else [
             "gemini-2.5-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.0-flash",
         ]
         for i, model in enumerate(models):
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            req = urllib.request.Request(
-                url, data=payload,
-                headers={"Content-Type": "application/json", "x-goog-api-key": key},
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    data = json.loads(r.read().decode("utf-8", "replace"))
-            except urllib.error.HTTPError as e:
-                if e.code == 404 and i < len(models) - 1:
-                    continue  # 모델이 없으면 다음 후보로
-                _append("제미나이", f"호출에 실패했어요 (오류 {e.code}). 잠시 후 다시 불러 주세요.")
-                return
-            except Exception:
-                _append("제미나이", "호출 중 연결 문제가 생겼어요. 잠시 후 다시 불러 주세요.")
-                return
+            # 답변 자체는 프롬프트로 2~3문장·300자 이내로 제한하되,
+            # 생각 과정이 출력 상한을 먹어 답이 끊기지 않게 한다:
+            # 2.5 계열은 생각을 끄고, 그 외 모델은 상한만 넉넉히 둔다.
+            gen = {"maxOutputTokens": 800, "temperature": 0.7}
+            if model.startswith("gemini-2.5"):
+                gen["thinkingConfig"] = {"thinkingBudget": 0}
+            data = None
+            for attempt in range(2):
+                payload = json.dumps({
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gen,
+                }, ensure_ascii=False).encode()
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                req = urllib.request.Request(
+                    url, data=payload,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        data = json.loads(r.read().decode("utf-8", "replace"))
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code == 400 and "thinkingConfig" in gen and attempt == 0:
+                        gen = {k: v for k, v in gen.items() if k != "thinkingConfig"}
+                        continue  # 생각 끄기를 지원하지 않으면 빼고 한 번만 재시도
+                    if e.code == 404 and i < len(models) - 1:
+                        data = None
+                        break  # 모델이 없으면 다음 후보로
+                    _append("제미나이", f"호출에 실패했어요 (오류 {e.code}). 잠시 후 다시 불러 주세요.")
+                    return
+                except Exception:
+                    _append("제미나이", "호출 중 연결 문제가 생겼어요. 잠시 후 다시 불러 주세요.")
+                    return
+            if data is None:
+                continue
             parts = []
             for cand in data.get("candidates", []):
                 for part in cand.get("content", {}).get("parts", []):
-                    if part.get("text"):
+                    if part.get("text") and not part.get("thought"):
                         parts.append(part["text"])
             text = "\n".join(parts).strip()
             _append("제미나이", text[:700] if text else "답을 만들지 못했어요. 질문을 조금 바꿔 다시 불러 주세요.")
@@ -135,9 +150,9 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 </style></head><body>
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
-<div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@제미나이 ')">@제미나이</button><button onclick="mention('@전체 ')">@전체</button></div>
+<div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@제미나이 ')">@제미나이</button><button onclick="mention('@전체 ')">@전체</button><span>제미나이는 줄 맨 앞에서 호출할 때만 답해요</span></div>
 <div id=log></div>
-<div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
+<div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력 (제미나이는 줄 맨 앞에서 @제미나이로 호출)" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
 const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log'), micEl=document.getElementById('mic');
 nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
@@ -172,16 +187,19 @@ let recog=null;
 function voice(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR){alert('이 브라우저는 음성 입력을 지원하지 않아요. 크롬이나 엣지에서 열어주세요.');return}
-  if(recog){recog.stop();return}
-  recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=false;
-  const base=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';
-  micEl.classList.add('rec'); micEl.textContent='● 듣는 중…';
+  if(recog){recog._stop=true;recog.stop();return}
+  recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=true;
+  let base=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';
+  micEl.classList.add('rec'); micEl.textContent='● 듣는 중… 눌러서 종료';
   recog.onresult=e=>{
     let s=''; for(const r of e.results)s+=r[0].transcript;
     textEl.value=base+s;
   };
   recog.onerror=e=>{if(e.error=='not-allowed')alert('마이크 권한을 허용해 주세요.')};
-  recog.onend=()=>{recog=null;micEl.classList.remove('rec');micEl.textContent='🎤 음성';textEl.focus()};
+  recog.onend=()=>{
+    if(recog&&!recog._stop){base=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';try{recog.start();return}catch(e){}}
+    recog=null;micEl.classList.remove('rec');micEl.textContent='🎤 음성';textEl.focus()
+  };
   recog.start();
 }
 async function load(){
