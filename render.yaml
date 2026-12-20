@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: ai-meeting-room
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python3 server.py
+    envVars:
+      - key: ROOM_CODE
+        generateValue: true
