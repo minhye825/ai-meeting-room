@@ -57,7 +57,8 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 #mentions{padding:6px 12px;background:#9db4c8;display:flex;gap:6px;align-items:center;font-size:13px}
 #mentions button{border:0;border-radius:14px;padding:5px 11px;background:#5b7a99;color:#fff;cursor:pointer;font-size:13px}
 .avatar{display:inline-flex;width:26px;height:26px;border-radius:8px;color:#fff;font-weight:bold;align-items:center;justify-content:center;font-size:13px;margin-right:5px;vertical-align:middle}
-.bubble img{max-width:100%;border-radius:10px;display:block;margin-top:6px}
+.bubble img{max-width:100%;border-radius:10px;display:block;margin-top:6px;cursor:pointer;-webkit-touch-callout:default}
+.bubble a.imglink{display:block;text-decoration:none}
 .bubble a.file{display:inline-block;margin-top:6px;background:#eef3f8;border-radius:8px;padding:7px 10px;color:#245;text-decoration:none;font-size:14px}
 #attach{background:#f1f3f5!important}
 #pending{font-size:13px;color:#333;align-self:center;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
@@ -103,10 +104,13 @@ function avatar(name){
 }
 function fileHtml(m){
   if(!m.file)return '';
-  if(m.file.type&&m.file.type.startsWith('image/'))return '<img src="'+m.file.data+'">';
-  return '<a class=file href="'+m.file.data+'" download="'+esc(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
+  // 그림은 눌러서 바로 저장되게 다운로드 링크로 감싸고, 저장 버튼도 따로 둔다.
+  // (그냥 img만 있으면 길게 누를 때 말풍선 복사만 걸려 저장이 안 된다.)
+  if(m.file.type&&m.file.type.startsWith('image/'))return '<a class=imglink href="'+m.file.data+'" download="'+escAttr(m.file.name)+'" title="눌러서 이미지 저장"><img src="'+m.file.data+'" alt="'+escAttr(m.file.name)+'"></a><a class=file href="'+m.file.data+'" download="'+escAttr(m.file.name)+'">⬇ 이미지 저장 ('+esc(m.file.name)+')</a>';
+  return '<a class=file href="'+m.file.data+'" download="'+escAttr(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
 }
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function escAttr(s){return esc(s).replace(/"/g,'&quot;')}
 let toastTimer=null;
 function showToast(t){
   const el=document.getElementById('toast'); el.textContent=t; el.classList.add('show');
@@ -142,7 +146,7 @@ let pressTimer=null, pressX=0, pressY=0, lastCopyAt=0;
 function cancelPress(){if(pressTimer){clearTimeout(pressTimer);pressTimer=null}}
 logEl.addEventListener('pointerdown',e=>{
   const b=e.target.closest('.bubble'); if(!b)return;
-  if(e.target.closest('a'))return;  // 파일 다운로드 링크는 그대로 동작
+  if(e.target.closest('a,img'))return;  // 그림·파일 저장은 그대로 동작, 글 복사 걸지 않음
   pressX=e.clientX; pressY=e.clientY; cancelPress();
   const idx=+b.dataset.idx;
   pressTimer=setTimeout(()=>{pressTimer=null;lastCopyAt=Date.now();copyBubble(idx)},550);
@@ -153,6 +157,7 @@ logEl.addEventListener('pointermove',e=>{
 logEl.addEventListener('pointerup',cancelPress);
 logEl.addEventListener('pointercancel',cancelPress);
 logEl.addEventListener('contextmenu',e=>{
+  if(e.target.closest('a,img'))return;  // 그림은 브라우저 기본 저장 메뉴 허용
   const b=e.target.closest('.bubble'); if(!b)return;
   e.preventDefault(); cancelPress();
   if(Date.now()-lastCopyAt<800)return;  // 길게 누르기와 겹쳐 두 번 복사 방지
