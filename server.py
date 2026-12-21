@@ -3,7 +3,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 ROOM_CODE = os.environ.get("ROOM_CODE", "change-me")
-messages = []  # {name, text, file, ts}
+messages = []  # {id, name, text, file, ts}
+_next_id = 1
 MAX = 200
 MAX_FILE_CHARS = 12_000_000  # 첨부 데이터 총량 상한 (무료 서버 메모리 보호)
 
@@ -11,8 +12,10 @@ _lock = threading.RLock()
 
 
 def _append(name, text, file=None):
+    global _next_id
     with _lock:
-        messages.append({"name": name, "text": text, "file": file, "ts": int(time.time())})
+        messages.append({"id": _next_id, "name": name, "text": text, "file": file, "ts": int(time.time())})
+        _next_id += 1
         del messages[:-MAX]
         total = sum(len(m["file"]["data"]) for m in messages if m.get("file"))
         for m in messages:
@@ -43,6 +46,7 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:9px 16px;border-radius:18px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
 #toast.show{opacity:1}
 .copybtn{border:0;border-radius:10px;background:rgba(255,255,255,.75);color:#345;padding:2px 8px;font-size:12px;cursor:pointer;margin-left:6px;vertical-align:middle}
+.delbtn{border:0;border-radius:10px;background:rgba(255,255,255,.75);color:#c92a2a;padding:2px 8px;font-size:12px;cursor:pointer;margin-left:4px;vertical-align:middle}
 .msg.me{margin-left:auto;text-align:right}
 .msg.me .bubble{background:#fee500}
 #sendbar{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;display:flex;gap:8px}
@@ -121,6 +125,17 @@ async function copyBubble(idx){
   }
   if(navigator.vibrate)navigator.vibrate(30);
   showToast('전체 복사됐어요');
+}
+async function deleteMsg(idx){
+  const m=lastMessages[idx]; if(!m)return;
+  if(!confirm('이 발언을 삭제할까요? 첨부 파일도 함께 사라져요.'))return;
+  try{
+    const r=await fetch('/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:nameEl.value.trim(),id:m.id,code:codeEl.value})});
+    if(!r.ok){showToast('삭제하지 못했어요');return}
+    showToast('삭제됐어요');
+  }catch(e){showToast('삭제하지 못했어요');return}
+  load._sig=''; await load();
 }
 // 말풍선을 꾸욱(길게) 누르면 그 발언 전체를 복사한다.
 let pressTimer=null, pressX=0, pressY=0, lastCopyAt=0;
@@ -235,7 +250,7 @@ async function load(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   lastMessages=d.messages;
-  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
+  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+(m.name==nameEl.value?'<button class=delbtn onclick="deleteMsg('+i+')" title="내 발언 삭제">삭제</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
 let sending=false;
@@ -283,7 +298,8 @@ class H(BaseHTTPRequestHandler):
         else:
             self._send('{"error":"not found"}', status=404)
     def do_POST(self):
-        if urlparse(self.path).path != "/api/post":
+        path = urlparse(self.path).path
+        if path not in ("/api/post", "/api/delete"):
             return self._send('{"error":"not found"}', status=404)
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -291,6 +307,17 @@ class H(BaseHTTPRequestHandler):
             return self._send('{"error":"bad json"}', status=400)
         if d.get("code") != ROOM_CODE:
             return self._send('{"error":"wrong code"}', status=403)
+        if path == "/api/delete":
+            # 본인 이름으로 올린 발언만 지울 수 있다 (방 코드가 있어야 호출 가능).
+            name = str(d.get("name", ""))[:30]
+            with _lock:
+                for i, m in enumerate(messages):
+                    if m.get("id") == d.get("id"):
+                        if m["name"] != name:
+                            return self._send('{"error":"not own message"}', status=403)
+                        del messages[i]
+                        return self._send('{"ok":true}')
+            return self._send('{"error":"not found"}', status=404)
         name = str(d.get("name", "익명"))[:30]
         text = str(d.get("text", ""))[:4000].strip()
         f = d.get("file")
