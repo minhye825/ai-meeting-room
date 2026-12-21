@@ -171,75 +171,67 @@ function exportChat(){
   a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'}));
   a.download='ai-meeting-room.txt'; a.click(); URL.revokeObjectURL(a.href);
 }
-let recog=null, voiceWanted=false, voiceBase='', voiceFinal='', voiceInterim='', voiceSessionDone=false, voiceGen=0;
+let recog=null, voiceWanted=false, voiceBase='', voiceFinal='', voiceInterim='', voiceGen=0, voiceErrs=0;
 function resetVoiceUI(){micEl.classList.remove('rec'); micEl.textContent='🎤 음성'}
+function showVoice(){textEl.value=voiceBase+voiceFinal+(voiceInterim?((voiceBase||voiceFinal)?' ':'')+voiceInterim:'')}
 function commitVoiceInterim(){
-  // 확정 결과 없이 세션이 끝나면 중간 인식문이 사라져 말이 짧게 끊긴다.
-  // 마지막 중간 결과를 한 번만 확정해 이어 붙인다.
-  if(!voiceSessionDone&&voiceInterim){
-    voiceSessionDone=true;
-    voiceFinal+=(voiceFinal?' ':'')+voiceInterim;
-  }
-  voiceInterim='';
-  textEl.value=voiceBase+voiceFinal;
+  if(voiceInterim){voiceFinal+=(voiceFinal?' ':'')+voiceInterim; voiceInterim=''}
+  showVoice();
+}
+function stopVoice(msg){
+  voiceWanted=false; voiceGen++; commitVoiceInterim();
+  if(recog){try{recog.abort()}catch(e){} recog=null}
+  resetVoiceUI();
+  if(msg)alert(msg); else textEl.focus();
 }
 function voice(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SR){alert('이 브라우저는 음성 입력을 지원하지 않아요. 크롬이나 엣지에서 열어주세요.');return}
-  if(voiceWanted){
-    // 종료를 눌렀으면 인식 종료 이벤트를 기다리지 않고 즉시 멈춘다.
-    // 재시작 대기 중(recog가 비어 있음)이어도 버튼이 바로 풀려야 한다.
-    voiceWanted=false; voiceGen++;
-    commitVoiceInterim();
-    if(recog){try{recog.stop()}catch(e){} recog=null}
-    resetVoiceUI(); textEl.focus();
-    return;
-  }
-  voiceWanted=true;
-  voiceBase=textEl.value?textEl.value.replace(/\\s+$/,'')+' ':'';
+  if(!SR){alert('이 브라우저는 음성 입력을 지원하지 않아요. 회의방 주소를 크롬 앱에서 열어주세요.');return}
+  if(voiceWanted){stopVoice();return}
+  voiceWanted=true; voiceErrs=0;
+  voiceBase=textEl.value?textEl.value.replace(/\s+$/,'')+' ':'';
   voiceFinal=''; voiceInterim='';
   micEl.classList.add('rec'); micEl.textContent='● 듣는 중… 눌러서 종료';
   startVoice(SR);
 }
 function startVoice(SR){
-  // continuous 모드는 일부 안드로이드 크롬에서 누적된 중간 결과를
-  // 여러 결과로 반복 전달해 같은 말이 계속 붙는다. 한 번에 한 문장만
-  // 듣고(continuous=false) 끝나면 자동 재시작하는 방식으로 이어 듣는다.
   const gen=++voiceGen;
-  voiceSessionDone=false; voiceInterim='';
-  recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=false;
+  recog=new SR(); recog.lang='ko-KR'; recog.interimResults=true; recog.continuous=false; recog.maxAlternatives=1;
   recog.onresult=e=>{
     if(gen!==voiceGen)return;
-    // 결과 목록 전체를 이어 붙이지 않고 마지막 결과만 쓴다.
-    // 마지막 결과가 그 세션의 누적 인식문이기 때문이다.
-    const r=e.results[e.results.length-1];
-    if(!r)return;
-    const t=r[0].transcript.trim();
-    if(r.isFinal){
-      voiceInterim=t;
-      commitVoiceInterim();
-    }else{
-      voiceInterim=t;
-      textEl.value=voiceBase+voiceFinal+(t?(voiceFinal?' ':'')+t:'');
+    voiceErrs=0;
+    let interim='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i], t=r[0].transcript.trim();
+      if(!t)continue;
+      if(r.isFinal){voiceFinal+=(voiceFinal?' ':'')+t}
+      else interim+=(interim?' ':'')+t;
     }
+    voiceInterim=interim; showVoice();
   };
   recog.onerror=e=>{
     if(gen!==voiceGen)return;
-    if(e.error=='not-allowed'||e.error=='audio-capture'){
-      voiceWanted=false; voiceGen++; commitVoiceInterim(); resetVoiceUI();
-      alert(e.error=='not-allowed'?'마이크 권한을 허용해 주세요.':'마이크를 사용할 수 없어요.');
+    const err=e.error||'';
+    if(err=='not-allowed'||err=='service-not-allowed'){
+      stopVoice('마이크 권한이 막혀 있어요. 크롬 주소창 왼쪽 자물쇠(또는 설정)에서 이 사이트의 마이크를 허용해 주세요. 앱 안 브라우저에서는 음성이 안 될 수 있으니 크롬 앱에서 열어보세요.');
+    }else if(err=='audio-capture'){
+      stopVoice('마이크를 사용할 수 없어요. 다른 앱이 마이크를 쓰고 있지 않은지 확인해 주세요.');
+    }else if(err=='network'){
+      if(++voiceErrs>=3)stopVoice('음성 인식 서버에 연결이 안 돼요. 인터넷 연결을 확인하고, 회의방을 크롬 앱에서 열어 다시 시도해 주세요.');
+    }else if(err=='no-speech'){
+      if(++voiceErrs>=4)stopVoice('말소리가 잘 안 들렸어요. 마이크에 조금 가까이 대고 다시 눌러주세요.');
+    }else if(err!='aborted'){
+      if(++voiceErrs>=3)stopVoice('음성 입력이 계속 실패해요 ('+err+'). 크롬 앱에서 회의방을 열어 다시 시도해 주세요.');
     }
   };
   recog.onend=()=>{
     if(gen!==voiceGen)return;
-    recog=null;
-    commitVoiceInterim();
-    // 재시작 틈이 길면 그 사이 말이 잘리므로 짧게 이어 듣는다.
-    if(voiceWanted){setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},80); return}
-    resetVoiceUI(); textEl.focus();
+    recog=null; commitVoiceInterim();
+    if(voiceWanted){setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},150); return}
+    resetVoiceUI();
   };
   try{recog.start()}catch(e){
-    if(voiceWanted&&gen===voiceGen)setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},300);
+    if(voiceWanted&&gen===voiceGen)setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},400);
   }
 }
 async function load(){
