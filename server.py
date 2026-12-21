@@ -4,7 +4,8 @@ from urllib.parse import urlparse, parse_qs
 
 ROOM_CODE = os.environ.get("ROOM_CODE", "change-me")
 messages = []  # {name, text, file, ts}
-MAX = 500
+MAX = 200
+MAX_FILE_CHARS = 12_000_000  # 첨부 데이터 총량 상한 (무료 서버 메모리 보호)
 
 _lock = threading.RLock()
 
@@ -13,6 +14,14 @@ def _append(name, text, file=None):
     with _lock:
         messages.append({"name": name, "text": text, "file": file, "ts": int(time.time())})
         del messages[:-MAX]
+        total = sum(len(m["file"]["data"]) for m in messages if m.get("file"))
+        for m in messages:
+            if total <= MAX_FILE_CHARS:
+                break
+            if m.get("file"):
+                total -= len(m["file"]["data"])
+                m["file"] = None
+                m["text"] = (m["text"] + "\n[첨부 파일은 메모리 보호를 위해 만료됐어요]").strip()
 
 
 PAGE = """<!doctype html><html lang=ko><head><meta charset=utf-8>
