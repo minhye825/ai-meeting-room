@@ -47,7 +47,8 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 .bubble img{max-width:100%;border-radius:10px;display:block;margin-top:6px}
 .bubble a.file{display:inline-block;margin-top:6px;background:#eef3f8;border-radius:8px;padding:7px 10px;color:#245;text-decoration:none;font-size:14px}
 #attach{background:#f1f3f5!important}
-#pending{font-size:13px;color:#333;align-self:center}
+#pending{font-size:13px;color:#333;align-self:center;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+@media(max-width:480px){#sendbar{gap:6px;padding:8px}#sendbar button{padding:0 10px}#pending{max-width:72px}}
 </style></head><body>
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
