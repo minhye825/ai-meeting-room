@@ -215,14 +215,15 @@ function startVoice(SR){
     if(voiceWanted&&gen===voiceGen)setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},400);
   }
 }
-let lastId=0;
+let lastId=0, loading=false, loadAgain=false;
+async function load(){if(loading){loadAgain=true;return}loading=true;try{do{loadAgain=false;await loadOnce()}while(loadAgain)}finally{loading=false}}
 function render(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
   logEl.innerHTML=lastMessages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+(m.name==nameEl.value?'<button class=delbtn onclick="deleteMsg('+i+')" title="내 발언 삭제">삭제</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
 }
-async function load(){
+async function loadOnce(){
   if(!codeEl.value){lastId=0;lastMessages=[];logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
   localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
   let r;
@@ -235,7 +236,7 @@ async function load(){
     lastMessages=lastMessages.filter(m=>!d.deleted.includes(m.id));
     if(lastMessages.length!==before)changed=true;
   }
-  if(d.messages.length){lastMessages=lastMessages.concat(d.messages).slice(-100);changed=true}
+  if(d.messages.length){const seen=new Set(lastMessages.map(m=>m.id));const fresh=d.messages.filter(m=>!seen.has(m.id));if(fresh.length){lastMessages=lastMessages.concat(fresh).slice(-100);changed=true}}
   if(d.latest!==undefined&&d.latest<lastId){lastId=0;lastMessages=[];return load()}  // 서버 재시작 감지
   lastId=Math.max(lastId,d.latest||0);
   if(changed)render();
