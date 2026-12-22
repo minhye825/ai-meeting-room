@@ -1,9 +1,10 @@
-import json, os, time, threading
+import json, os, time, threading, base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 ROOM_CODE = os.environ.get("ROOM_CODE", "change-me")
 messages = []  # {id, name, text, file, ts}
+deleted_ids = []  # 삭제된 발언 id (증분 조회 시 클라이언트 동기화용)
 _next_id = 1
 MAX = 200
 MAX_FILE_CHARS = 12_000_000  # 첨부 데이터 총량 상한 (무료 서버 메모리 보호)
@@ -102,12 +103,12 @@ function avatar(name){
   const pr=person(name);
   return '<span class=avatar style="background:'+pr.color+'">'+esc(pr.badge)+'</span>';
 }
+function fileUrl(m){return '/api/file?id='+m.id+'&code='+encodeURIComponent(codeEl.value)}
 function fileHtml(m){
   if(!m.file)return '';
-  // 그림은 눌러서 바로 저장되게 다운로드 링크로 감싸고, 저장 버튼도 따로 둔다.
-  // (그냥 img만 있으면 길게 누를 때 말풍선 복사만 걸려 저장이 안 된다.)
-  if(m.file.type&&m.file.type.startsWith('image/'))return '<a class=imglink href="'+m.file.data+'" download="'+escAttr(m.file.name)+'" title="눌러서 이미지 저장"><img src="'+m.file.data+'" alt="'+escAttr(m.file.name)+'"></a><a class=file href="'+m.file.data+'" download="'+escAttr(m.file.name)+'">⬇ 이미지 저장 ('+esc(m.file.name)+')</a>';
-  return '<a class=file href="'+m.file.data+'" download="'+escAttr(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
+  const u=fileUrl(m);
+  if(m.file.type&&m.file.type.startsWith('image/'))return '<a class=imglink href="'+u+'" download="'+escAttr(m.file.name)+'" title="눌러서 이미지 저장"><img src="'+u+'" alt="'+escAttr(m.file.name)+'" loading=lazy></a><a class=file href="'+u+'" download="'+escAttr(m.file.name)+'">⬇ 이미지 저장 ('+esc(m.file.name)+')</a>';
+  return '<a class=file href="'+u+'" download="'+escAttr(m.file.name)+'">📄 '+esc(m.file.name)+' 다운로드</a>';
 }
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function escAttr(s){return esc(s).replace(/"/g,'&quot;')}
@@ -139,7 +140,7 @@ async function deleteMsg(idx){
     if(!r.ok){showToast('삭제하지 못했어요');return}
     showToast('삭제됐어요');
   }catch(e){showToast('삭제하지 못했어요');return}
-  load._sig=''; await load();
+  await load();
 }
 // 말풍선을 꾸욱(길게) 누르면 그 발언 전체를 복사한다.
 let pressTimer=null, pressX=0, pressY=0, lastCopyAt=0;
@@ -234,21 +235,30 @@ function startVoice(SR){
     if(voiceWanted&&gen===voiceGen)setTimeout(()=>{if(voiceWanted&&gen===voiceGen)startVoice(SR)},400);
   }
 }
-async function load(){
-  if(!codeEl.value){load._sig='';logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
-  localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
-  const r=await fetch('/api/messages?code='+encodeURIComponent(codeEl.value));
-  if(!r.ok){load._sig='';logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
-  const d=await r.json();
-  const sig=nameEl.value+'\\n'+JSON.stringify(d.messages);
-  if(sig===load._sig)return;  // 변화 없으면 다시 그리지 않아 읽던 위치가 튀지 않음
-  load._sig=sig;
-  // 이미 맨 아래에 있을 때만 새 메시지를 따라 내려가고, 위에서 읽는 중이면 그 자리에 고정
+let lastId=0;
+function render(){
   const atBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<=24;
   const prevTop=logEl.scrollTop;
-  lastMessages=d.messages;
-  logEl.innerHTML=d.messages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+(m.name==nameEl.value?'<button class=delbtn onclick="deleteMsg('+i+')" title="내 발언 삭제">삭제</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
+  logEl.innerHTML=lastMessages.map((m,i)=>'<div class="msg'+(m.name==nameEl.value?' me':'')+'"><div class=who>'+avatar(m.name)+esc(displayName(m.name))+(m.text?'<button class=copybtn onclick="copyBubble('+i+')" title="이 발언 전체 복사">복사</button>':'')+(m.name==nameEl.value?'<button class=delbtn onclick="deleteMsg('+i+')" title="내 발언 삭제">삭제</button>':'')+'</div><span class=bubble data-idx="'+i+'" title="꾸욱 누르면 전체 복사">'+esc(m.text)+fileHtml(m)+'</span></div>').join('');
   if(atBottom)logEl.scrollTop=logEl.scrollHeight; else logEl.scrollTop=prevTop;
+}
+async function load(){
+  if(!codeEl.value){lastId=0;lastMessages=[];logEl.innerHTML='<p>방 코드를 입력하면 발언이 보여요.</p>';return}
+  localStorage.setItem('rn',nameEl.value); localStorage.setItem('rc',codeEl.value);
+  let r;
+  try{r=await fetch('/api/messages?since='+lastId+'&code='+encodeURIComponent(codeEl.value))}catch(e){return}
+  if(!r.ok){lastId=0;lastMessages=[];logEl.innerHTML='<p>방 코드가 맞지 않아요.</p>';return}
+  const d=await r.json();
+  let changed=false;
+  if(d.deleted&&d.deleted.length){
+    const before=lastMessages.length;
+    lastMessages=lastMessages.filter(m=>!d.deleted.includes(m.id));
+    if(lastMessages.length!==before)changed=true;
+  }
+  if(d.messages.length){lastMessages=lastMessages.concat(d.messages).slice(-100);changed=true}
+  if(d.latest!==undefined&&d.latest<lastId){lastId=0;lastMessages=[];return load()}  // 서버 재시작 감지
+  lastId=Math.max(lastId,d.latest||0);
+  if(changed)render();
 }
 let sending=false;
 async function send(){
@@ -273,7 +283,7 @@ async function send(){
   sending=false;
   await load(); logEl.scrollTop=logEl.scrollHeight;
 }
-codeEl.oninput=load; nameEl.oninput=()=>{markName();load()}; markName(); load(); setInterval(load,1000);
+codeEl.oninput=()=>{lastId=0;lastMessages=[];load()}; nameEl.oninput=()=>{markName();render()}; markName(); load(); setInterval(load,1000);
 </script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
@@ -284,16 +294,38 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        p = urlparse(self.path).path
+        u = urlparse(self.path); p = u.path; q = parse_qs(u.query)
         if p == "/":
-            self._send(PAGE, "text/html; charset=utf-8")
-        elif p == "/api/messages":
-            q = parse_qs(urlparse(self.path).query)
-            if q.get("code", [""])[0] != ROOM_CODE:
-                return self._send('{"error":"wrong code"}', status=403)
-            self._send(json.dumps({"messages": messages[-100:]}, ensure_ascii=False))
-        else:
-            self._send('{"error":"not found"}', status=404)
+            return self._send(PAGE, "text/html; charset=utf-8")
+        if q.get("code", [""])[0] != ROOM_CODE:
+            return self._send('{"error":"wrong code"}', status=403)
+        if p == "/api/messages":
+            # since=<id> 이후 발언만, 첨부 데이터는 빼고 메타만 보낸다 (트래픽 절감).
+            # 첨부 본문은 /api/file 로 따로 받는다. files=1 이면 옛 방식대로 포함.
+            try: since = int(q.get("since", ["0"])[0])
+            except ValueError: since = 0
+            with _lock:
+                latest = messages[-1]["id"] if messages else 0
+                out = []
+                for m in messages:
+                    if m["id"] <= since: continue
+                    mm = dict(m)
+                    if mm.get("file") and q.get("files", [""])[0] != "1":
+                        mm["file"] = {"name": mm["file"]["name"], "type": mm["file"]["type"]}
+                    out.append(mm)
+                body = {"messages": out[-100:], "latest": latest, "deleted": deleted_ids[-100:]}
+            return self._send(json.dumps(body, ensure_ascii=False))
+        if p == "/api/file":
+            try: mid = int(q.get("id", ["0"])[0])
+            except ValueError: mid = 0
+            with _lock:
+                m = next((x for x in messages if x["id"] == mid and x.get("file")), None)
+            if not m:
+                return self._send('{"error":"not found"}', status=404)
+            data = m["file"]["data"]
+            raw = base64.b64decode(data.split(",", 1)[1]) if "," in data else b""
+            return self._send(raw, m["file"]["type"] or "application/octet-stream")
+        self._send('{"error":"not found"}', status=404)
     def do_POST(self):
         path = urlparse(self.path).path
         if path not in ("/api/post", "/api/delete"):
@@ -312,6 +344,7 @@ class H(BaseHTTPRequestHandler):
                     if m.get("id") == d.get("id"):
                         if m["name"] != name:
                             return self._send('{"error":"not own message"}', status=403)
+                        deleted_ids.append(messages[i]['id']); del deleted_ids[:-200]
                         del messages[i]
                         return self._send('{"ok":true}')
             return self._send('{"error":"not found"}', status=404)
