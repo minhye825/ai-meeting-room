@@ -42,38 +42,86 @@ header{background:#a8bdd0;padding:12px 16px;font-weight:bold;font-size:18px}
 .bubble a.imglink{display:block;text-decoration:none}
 .bubble a.file{display:inline-block;margin-top:6px;background:#eef3f8;border-radius:8px;padding:7px 10px;color:#245;text-decoration:none;font-size:14px}
 #attach{background:#f1f3f5!important}
+#previewbar{display:none;position:fixed;left:0;right:0;bottom:64px;background:#fff8db;border-top:2px solid #fee500;padding:8px 12px;align-items:center;gap:10px;z-index:9}
+#previewbar img{width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #ddd}
+#previewbar .pname{flex:1;font-size:14px;word-break:break-all}
+#previewbar button{border:0;border-radius:8px;background:#ffe3e3;color:#c92a2a;padding:8px 12px;font-weight:bold;cursor:pointer}
 #pending{font-size:13px;color:#333;align-self:center;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 @media(max-width:480px){#sendbar{gap:6px;padding:8px}#sendbar button{padding:0 10px}#pending{max-width:72px}}
 </style></head><body>
 <header>AI 회의방</header>
 <div id=bar><label for=name>이름</label><input id=name placeholder="이름 입력 (필수)" size=14><label for=code>방 코드</label><input id=code placeholder="방 코드" size=20><button onclick=exportChat()>대화 저장</button></div>
 <div id=mentions>빠른 호출: <button onclick="mention('@요미 ')">@요미</button><button onclick="mention('@니얌 ')">@니얌</button><button onclick="mention('@전체 ')">@전체</button></div>
-<div id=log></div><div id=toast></div>
-<div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
+<div id=log></div><div id=toast></div><div id=previewbar><img id=previewimg alt=""><span class=pname id=previewname></span><button onclick=clearPending()>첨부 취소</button></div>
+<div id=sendbar><button id=attach onclick="document.getElementById('file').click()" title="파일 첨부">📎</button><input type=file id=file style="display:none" onchange=pickFile(this)><span id=pending></span><button id=mic onclick=voice() title="음성 입력">🎤 음성</button><input id=text placeholder="메시지 입력 (사진 Ctrl+V 붙여넣기 가능)" onkeydown="if(event.key=='Enter')send()"><button onclick=send()>전송</button></div>
 <script>
 const nameEl=document.getElementById('name'), codeEl=document.getElementById('code'), textEl=document.getElementById('text'), logEl=document.getElementById('log'), micEl=document.getElementById('mic');
 nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
 let lastMessages=[], pendingFile=null;
 function mention(t){textEl.value=t+textEl.value;textEl.focus()}
+function showPreview(){
+  const bar=document.getElementById('previewbar');
+  if(!pendingFile){bar.style.display='none';document.getElementById('pending').textContent='';return}
+  bar.style.display='flex';
+  document.getElementById('previewname').textContent='사진 첨부됨: '+pendingFile.name+' — 전송을 누르면 올라가요';
+  const img=document.getElementById('previewimg');
+  if(pendingFile.type&&pendingFile.type.startsWith('image/')){img.src=pendingFile.data;img.style.display='block'}else{img.removeAttribute('src');img.style.display='none'}
+  document.getElementById('pending').textContent='📎 '+pendingFile.name;
+}
+function clearPending(){pendingFile=null;showPreview()}
+function setPendingData(name,type,data){
+  pendingFile={name:name,type:type,data:data};showPreview();
+  showToast('사진이 첨부됐어요. 전송을 누르세요');
+}
 function setPendingFile(f){
   if(!f)return false;
-  if(f.size>3*1024*1024){alert('파일은 3MB 이하만 첨부할 수 있어요.');return false}
   const name=f.name||('붙여넣은-사진-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.png');
+  const isImg=f.type&&f.type.startsWith('image/');
+  if(f.size>3*1024*1024&&!isImg){alert('파일은 3MB 이하만 첨부할 수 있어요.');return false}
+  if(isImg&&f.size>1500*1024){
+    // 큰 사진은 자동으로 줄여서 첨부한다 (붙여넣기가 조용히 실패하지 않도록)
+    const url=URL.createObjectURL(f); const im=new Image();
+    im.onload=()=>{
+      try{
+        const maxSide=1600, scale=Math.min(1,maxSide/Math.max(im.width,im.height));
+        const cv=document.createElement('canvas');
+        cv.width=Math.max(1,Math.round(im.width*scale)); cv.height=Math.max(1,Math.round(im.height*scale));
+        const cx=cv.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,cv.width,cv.height);
+        cx.drawImage(im,0,0,cv.width,cv.height);
+        setPendingData(name.replace(/\.[^.]*$/,'')+'.jpg','image/jpeg',cv.toDataURL('image/jpeg',0.85));
+      }catch(err){alert('사진을 줄이지 못했어요. 📎 버튼으로 첨부해 주세요.')}
+      URL.revokeObjectURL(url);
+    };
+    im.onerror=()=>{URL.revokeObjectURL(url);alert('사진을 읽지 못했어요. 📎 버튼으로 첨부해 주세요.')};
+    im.src=url; return true;
+  }
   const r=new FileReader();
-  r.onload=()=>{pendingFile={name:name,type:f.type||'image/png',data:r.result};document.getElementById('pending').textContent='📎 '+name;showToast('사진이 첨부됐어요. 전송을 누르세요')};
+  r.onload=()=>setPendingData(name,f.type||'image/png',r.result);
+  r.onerror=()=>alert('파일을 읽지 못했어요. 📎 버튼으로 첨부해 주세요.');
   r.readAsDataURL(f); return true;
 }
 function pickFile(inp){
   setPendingFile(inp.files[0]); inp.value='';
 }
 document.addEventListener('paste',e=>{
-  const items=(e.clipboardData&&e.clipboardData.items)||[];
+  const cd=e.clipboardData; if(!cd)return;
+  if(cd.files&&cd.files.length){
+    if(setPendingFile(cd.files[0])){e.preventDefault();return}
+  }
+  const items=cd.items||[];
   for(const it of items){
     if(it.kind==='file'){
       const f=it.getAsFile();
       if(f&&setPendingFile(f)){e.preventDefault();return}
     }
   }
+  if(cd.types&&cd.types.includes('Files'))showToast('사진을 읽지 못했어요. 📎 버튼으로 첨부해 주세요');
+});
+document.addEventListener('dragover',e=>{e.preventDefault()});
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+  if(f)setPendingFile(f);
 });
 const PEOPLE={
   '요미(뮤즈)':{badge:'뮤',color:'#7c5cd6'},
@@ -269,7 +317,7 @@ async function send(){
   if(voiceWanted||recog){voiceWanted=false; voiceGen++; commitVoiceInterim(); if(recog){try{recog.stop()}catch(e){} recog=null}}
   micEl.classList.remove('rec'); micEl.textContent='🎤 음성';
   const sentText=textEl.value, sentFile=pendingFile;
-  textEl.value=''; pendingFile=null; document.getElementById('pending').textContent='';
+  textEl.value=''; pendingFile=null; showPreview();
   try{
     await fetch('/api/post',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:nameEl.value.trim()||'익명',text:sentText,file:sentFile,code:codeEl.value})});
@@ -310,7 +358,7 @@ export class Room {
     if (url.pathname === '/icon-192.png') return iconResponse(ICON192);
     if (url.pathname === '/icon-512.png') return iconResponse(ICON512);
     if (url.pathname === '/') {
-      return new Response(PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      return new Response(PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     if (req.method === 'GET' && url.pathname === '/api/messages') {
       if (url.searchParams.get('code') !== code) return this.json({ error: 'wrong code' }, 403);
