@@ -55,13 +55,26 @@ const nameEl=document.getElementById('name'), codeEl=document.getElementById('co
 nameEl.value=localStorage.getItem('rn')||''; codeEl.value=localStorage.getItem('rc')||'';
 let lastMessages=[], pendingFile=null;
 function mention(t){textEl.value=t+textEl.value;textEl.focus()}
-function pickFile(inp){
-  const f=inp.files[0]; if(!f)return;
-  if(f.size>3*1024*1024){alert('파일은 3MB 이하만 첨부할 수 있어요.');inp.value='';return}
+function setPendingFile(f){
+  if(!f)return false;
+  if(f.size>3*1024*1024){alert('파일은 3MB 이하만 첨부할 수 있어요.');return false}
+  const name=f.name||('붙여넣은-사진-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.png');
   const r=new FileReader();
-  r.onload=()=>{pendingFile={name:f.name,type:f.type,data:r.result};document.getElementById('pending').textContent='📎 '+f.name};
-  r.readAsDataURL(f); inp.value='';
+  r.onload=()=>{pendingFile={name:name,type:f.type||'image/png',data:r.result};document.getElementById('pending').textContent='📎 '+name;showToast('사진이 첨부됐어요. 전송을 누르세요')};
+  r.readAsDataURL(f); return true;
 }
+function pickFile(inp){
+  setPendingFile(inp.files[0]); inp.value='';
+}
+document.addEventListener('paste',e=>{
+  const items=(e.clipboardData&&e.clipboardData.items)||[];
+  for(const it of items){
+    if(it.kind==='file'){
+      const f=it.getAsFile();
+      if(f&&setPendingFile(f)){e.preventDefault();return}
+    }
+  }
+});
 const PEOPLE={
   '요미(뮤즈)':{badge:'뮤',color:'#7c5cd6'},
   '니얌(피클)':{badge:'피',color:'#1f9d74'},
